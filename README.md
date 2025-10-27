@@ -59,6 +59,6 @@ These tokens are identified by their respective contract addresses.
 
 ## License
 
-Pleae view licene file in Repo.
+Pleae view license file in Repo.
 
 

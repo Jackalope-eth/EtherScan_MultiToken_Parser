@@ -1,0 +1,168 @@
+Sub Multi_Token_Parser()
+    Dim oDoc As Object, oSheet As Object
+    Dim tokenSymbols(), contractAddresses()
+    Dim selectedIndex As Integer, selectedSymbol As String, selectedContract As String
+    Dim targetAddress As String
+    Dim lastRow As Long, lastCol As Long
+    Dim i As Long, col As Long
+    Dim fromCol As Long, toCol As Long, valueCol As Long
+    Dim contractCol As Long, symbolCol As Long
+    Dim fromAddr As String, toAddr As String
+    Dim contractAddr As String, symbol As String
+    Dim amtVal As Double, isInbound As Boolean, balance As Double
+    Dim cell As Object
+
+    ' === Token list ===
+    tokenSymbols = Array("USDT", "USDC", "LINK", "SHIB", "WBTC", "DAI", "LDO", "UNI", "AAVE", "WETH", "MKR")
+    
+    ' Contract addresses (match index with symbols above)
+    contractAddresses = Array( _
+        "0xdac17f958d2ee523a2206206994597c13d831ec7", _
+        "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", _
+        "0x514910771af9ca656af840dff83e8264ecf986ca", _
+        "0x95ad61b0a150d79219dcf64e1e6cc01f0b64c4ce", _
+        "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599", _
+        "0x6b175474e89094c44da98b954eedeac495271d0f", _
+        "0x5a98fcbea516cf06857215779fd812ca3bef1b32", _
+        "0x1f9840a85d5af5bf1d1762f925bdaddc4201f984", _
+        "0x7fc66500c84a76ad7e9c93437bfc5ac33e2ddae9", _
+        "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", _
+        "0x9f8f72aa9304c8b593d555f12ef6589cc3a579a2")
+
+    ' === Prompt for token selection ===
+    Dim tokenPrompt As String
+    tokenPrompt = "Select a token by entering its number:" & Chr(10)
+    For i = 0 To UBound(tokenSymbols)
+        tokenPrompt = tokenPrompt & i & ": " & tokenSymbols(i) & Chr(10)
+    Next i
+    selectedIndex = Val(InputBox(tokenPrompt, "Choose Token"))
+    If selectedIndex < 0 Or selectedIndex > UBound(tokenSymbols) Then
+        MsgBox "Invalid selection."
+        Exit Sub
+    End If
+    selectedSymbol = tokenSymbols(selectedIndex)
+    selectedContract = LCase(contractAddresses(selectedIndex))
+
+    ' === Prompt for target address ===
+    targetAddress = LCase(Trim(InputBox("Paste the target Ethereum address (EOA):", "Target Address")))
+    If targetAddress = "" Then Exit Sub
+
+    oDoc = ThisComponent
+    oSheet = oDoc.Sheets.getByIndex(0)
+
+    ' === Find last row/col ===
+    lastRow = 1
+    Do While oSheet.getCellByPosition(0, lastRow).String <> ""
+        lastRow = lastRow + 1
+    Loop
+    lastRow = lastRow - 1
+
+    lastCol = 0
+    Do While Trim(oSheet.getCellByPosition(lastCol, 0).String) <> ""
+        lastCol = lastCol + 1
+    Loop
+
+    ' === Locate required columns ===
+    fromCol     = FindColumn(oSheet, "From", lastCol)
+    toCol       = FindColumn(oSheet, "To", lastCol)
+    valueCol    = FindColumn(oSheet, "TokenValue", lastCol)
+    contractCol = FindColumn(oSheet, "ContractAddress", lastCol)
+    symbolCol   = FindColumn(oSheet, "TokenSymbol", lastCol)
+
+    If fromCol = -1 Or toCol = -1 Or valueCol = -1 Or contractCol = -1 Or symbolCol = -1 Then
+        MsgBox "One or more required columns not found."
+        Exit Sub
+    End If
+
+    ' === Filter by contract + symbol ===
+    For i = lastRow To 1 Step -1
+        contractAddr = LCase(Trim(oSheet.getCellByPosition(contractCol, i).String))
+        symbol = Trim(oSheet.getCellByPosition(symbolCol, i).String)
+        If contractAddr <> selectedContract Or symbol <> selectedSymbol Then
+            oSheet.Rows.removeByIndex(i, 1)
+        End If
+    Next i
+
+    ' === Refresh lastRow ===
+    lastRow = 1
+    Do While oSheet.getCellByPosition(0, lastRow).String <> ""
+        lastRow = lastRow + 1
+    Loop
+    lastRow = lastRow - 1
+
+    ' === Add balance column ===
+    Dim balanceCol As Long
+    balanceCol = lastCol
+    oSheet.getCellByPosition(balanceCol, 0).String = "Running Balance"
+
+    ' === Format header row ===
+    For col = 0 To balanceCol
+        With oSheet.getCellByPosition(col, 0)
+            .CharWeight = com.sun.star.awt.FontWeight.BOLD
+            .HoriJustify = com.sun.star.table.CellHoriJustify.CENTER
+
+            Dim borderLine As New com.sun.star.table.BorderLine
+            borderLine.OuterLineWidth = 50
+            .TopBorder = borderLine
+            .BottomBorder = borderLine
+            .LeftBorder = borderLine
+            .RightBorder = borderLine
+        End With
+    Next col
+
+    ' === Format number column ===
+    Dim oFormats As Object, oLocale As New com.sun.star.lang.Locale
+    Dim oFormatNum As Long
+    oFormats = oDoc.getNumberFormats()
+    oLocale.Language = "en"
+    oLocale.Country = "US"
+    oFormatNum = oFormats.queryKey("#,##0.0000", oLocale, True)
+    If oFormatNum = -1 Then oFormatNum = oFormats.addNew("#,##0.0000", oLocale)
+
+    ' === Compute running balance ===
+    balance = 0
+    For i = 1 To lastRow
+        fromAddr = LCase(Trim(oSheet.getCellByPosition(fromCol, i).String))
+        toAddr   = LCase(Trim(oSheet.getCellByPosition(toCol, i).String))
+        amtVal = CDbl(Replace(oSheet.getCellByPosition(valueCol, i).String, ",", ""))
+        isInbound = False
+
+        If fromAddr = targetAddress Then
+            balance = balance - amtVal
+        ElseIf toAddr = targetAddress Then
+            balance = balance + amtVal
+            isInbound = True
+        End If
+
+        ' Write balance
+        cell = oSheet.getCellByPosition(balanceCol, i)
+        cell.Value = balance
+        cell.NumberFormat = oFormatNum
+
+        ' Highlight rows and bold matching addresses
+        For col = 0 To balanceCol
+            cell = oSheet.getCellByPosition(col, i)
+            If LCase(Trim(cell.String)) = targetAddress Then
+                cell.CharWeight = com.sun.star.awt.FontWeight.BOLD
+            End If
+            If isInbound Then
+                cell.CellBackColor = RGB(204, 255, 204) ' Green
+            Else
+                cell.CellBackColor = RGB(255, 204, 204) ' Red
+            End If
+        Next col
+    Next i
+
+    MsgBox "Analysis complete for: " & selectedSymbol & Chr(10) & "Target: " & targetAddress
+End Sub
+
+Function FindColumn(oSheet As Object, colName As String, maxCols As Long) As Long
+    Dim i As Long
+    FindColumn = -1
+    For i = 0 To maxCols - 1
+        If Trim(oSheet.getCellByPosition(i, 0).String) = colName Then
+            FindColumn = i
+            Exit Function
+        End If
+    Next i
+End Function

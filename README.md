@@ -1,4 +1,4 @@
-# Multi-Token Parser Macro for OpenOffice Calc
+# Multi-Token Parser Macro for LibreOffice Calc
 
 This macro parses Ethereum transaction data for specific ERC-20 tokens and computes the running balance of a given Ethereum address (EOA). The macro reads data from a spreadsheet and filters transactions related to a list of tokens, then computes the balance by summarizing incoming and outgoing transactions.
 
